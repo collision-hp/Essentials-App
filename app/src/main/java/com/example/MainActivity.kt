@@ -769,13 +769,17 @@ fun EssentialsScreen(viewModel: EssentialsViewModel) {
                 )
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        "Your beautiful, offline personal space dashboard featuring keep-style notes, backlog tasks, progress-based check-lists, and streamable micro-tasks.",
+                        "A offline personal space to organize your day — combining keep-style notes, backlog tasks, progress-based checklists, and quick micro-tasks in one place.",
+                        color = Color(0xFFF5F5F0)
+                    )
+                    Text(
+                        "Everything stays local and private — no accounts, no sync delays, no internet required. Pin what matters most, track progress at a glance, and clear your mind by getting things out of your head and into Essentials.",
                         color = Color(0xFF8A8A86)
                     )
                     Text(
-                        "Click 'Reload' to populate or reset your space with sample layout configurations matching your custom mock design.",
+                        "Simple enough for a quick thought, structured enough for your whole day.",
                         color = Color(0xFF8A8A86)
                     )
                 }
