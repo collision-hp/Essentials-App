@@ -34,6 +34,7 @@ data class ChecklistEntity(
     val title: String,
     val itemsJson: String, // JSON serialized list of ChecklistItem
     val isYellow: Boolean = false, // Yellow custom background flag like prototype
+    val colorHex: String? = null,
     val timestamp: Long = System.currentTimeMillis()
 )
 
@@ -49,6 +50,16 @@ data class TodoEntity(
     val status: String, // "done", "mid", "pending"
     val isLater: Boolean = false,
     val timestamp: Long = System.currentTimeMillis()
+)
+
+@Entity(tableName = "trash")
+data class TrashEntity(
+    @PrimaryKey(autoGenerate = true) val id: Int = 0,
+    val itemType: String, // "note", "work_task", "checklist", "todo"
+    val originalId: Int,
+    val title: String, // UI title or content summary for display
+    val contentJson: String,
+    val deletedAt: Long = System.currentTimeMillis()
 )
 
 class Converters {
@@ -70,3 +81,11 @@ class Converters {
         return adapter.toJson(list)
     }
 }
+
+data class BackupPayload(
+    val notes: List<NoteEntity> = emptyList(),
+    val workTasks: List<WorkTaskEntity> = emptyList(),
+    val checklists: List<ChecklistEntity> = emptyList(),
+    val todos: List<TodoEntity> = emptyList(),
+    val trash: List<TrashEntity> = emptyList()
+)

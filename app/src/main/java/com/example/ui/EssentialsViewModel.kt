@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.*
@@ -15,10 +16,17 @@ class EssentialsViewModel(application: Application) : AndroidViewModel(applicati
     private val repository: EssentialsRepository
     private val converters = Converters()
 
+    private val moshi = com.squareup.moshi.Moshi.Builder().add(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory()).build()
+    private val noteAdapter = moshi.adapter(NoteEntity::class.java)
+    private val workTaskAdapter = moshi.adapter(WorkTaskEntity::class.java)
+    private val checklistAdapter = moshi.adapter(ChecklistEntity::class.java)
+    private val todoAdapter = moshi.adapter(TodoEntity::class.java)
+
     val notes: StateFlow<List<NoteEntity>>
     val workTasks: StateFlow<List<WorkTaskEntity>>
     val checklists: StateFlow<List<ChecklistEntity>>
     val todos: StateFlow<List<TodoEntity>>
+    val trash: StateFlow<List<TrashEntity>>
 
     init {
         val db = AppDatabase.getDatabase(application)
@@ -47,6 +55,18 @@ class EssentialsViewModel(application: Application) : AndroidViewModel(applicati
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = emptyList()
         )
+
+        trash = repository.allTrash.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = emptyList()
+        )
+
+        // Auto delete trash older than 10 days
+        viewModelScope.launch {
+            val cutoff = System.currentTimeMillis() - (10L * 24 * 60 * 60 * 1000)
+            repository.deleteTrashOlderThan(cutoff)
+        }
 
         // Prepopulate with prototype data on first launch
         viewModelScope.launch {
@@ -121,7 +141,7 @@ class EssentialsViewModel(application: Application) : AndroidViewModel(applicati
                 WorkTaskEntity(
                     title = "Q3 Client Deck",
                     descriptor = "Marketing · 3 slides left",
-                    priority = "DUE TODAY",
+                    priority = "HIGH",
                     status = "In Progress"
                 )
             )
@@ -129,7 +149,7 @@ class EssentialsViewModel(application: Application) : AndroidViewModel(applicati
                 WorkTaskEntity(
                     title = "Sprint Retro Notes",
                     descriptor = "Engineering · draft started",
-                    priority = "DUE FRI",
+                    priority = "MEDIUM",
                     status = "In Progress"
                 )
             )
@@ -271,7 +291,7 @@ class EssentialsViewModel(application: Application) : AndroidViewModel(applicati
     }
 
     // --- Notes operations ---
-    fun addNote(title: String, content: String, isPinned: Boolean, tag: String?, isGold: Boolean) {
+    fun addNote(title: String, content: String, isPinned: Boolean, tag: String?, colorHex: String) {
         viewModelScope.launch {
             repository.insertNote(
                 NoteEntity(
@@ -279,7 +299,7 @@ class EssentialsViewModel(application: Application) : AndroidViewModel(applicati
                     content = content,
                     isPinned = isPinned,
                     tag = if (tag.isNullOrBlank()) null else tag.uppercase(),
-                    colorHex = if (isGold) "#241a05" else "#141414"
+                    colorHex = colorHex
                 )
             )
         }
@@ -293,6 +313,19 @@ class EssentialsViewModel(application: Application) : AndroidViewModel(applicati
 
     fun deleteNote(note: NoteEntity) {
         viewModelScope.launch {
+            try {
+                val json = noteAdapter.toJson(note)
+                repository.insertTrash(
+                    TrashEntity(
+                        itemType = "note",
+                        originalId = note.id,
+                        title = note.title.ifBlank { "Untitled Note" },
+                        contentJson = json
+                    )
+                )
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
             repository.deleteNote(note)
         }
     }
@@ -319,19 +352,33 @@ class EssentialsViewModel(application: Application) : AndroidViewModel(applicati
 
     fun deleteWorkTask(task: WorkTaskEntity) {
         viewModelScope.launch {
+            try {
+                val json = workTaskAdapter.toJson(task)
+                repository.insertTrash(
+                    TrashEntity(
+                        itemType = "work_task",
+                        originalId = task.id,
+                        title = task.title.ifBlank { "Untitled Task" },
+                        contentJson = json
+                    )
+                )
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
             repository.deleteWorkTask(task)
         }
     }
 
     // --- Checklist operations ---
-    fun addChecklist(title: String, itemsText: List<String>, isYellow: Boolean) {
+    fun addChecklist(title: String, itemsText: List<String>, isYellow: Boolean, colorHex: String? = null) {
         viewModelScope.launch {
             val items = itemsText.filter { it.isNotBlank() }.map { ChecklistItem(it, false) }
             repository.insertChecklist(
                 ChecklistEntity(
                     title = title,
                     itemsJson = converters.fromList(items),
-                    isYellow = isYellow
+                    isYellow = isYellow,
+                    colorHex = colorHex
                 )
             )
         }
@@ -339,6 +386,19 @@ class EssentialsViewModel(application: Application) : AndroidViewModel(applicati
 
     fun deleteChecklist(checklist: ChecklistEntity) {
         viewModelScope.launch {
+            try {
+                val json = checklistAdapter.toJson(checklist)
+                repository.insertTrash(
+                    TrashEntity(
+                        itemType = "checklist",
+                        originalId = checklist.id,
+                        title = checklist.title.ifBlank { "Untitled Checklist" },
+                        contentJson = json
+                    )
+                )
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
             repository.deleteChecklist(checklist)
         }
     }
@@ -363,6 +423,12 @@ class EssentialsViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    fun updateChecklist(checklist: ChecklistEntity) {
+        viewModelScope.launch {
+            repository.insertChecklist(checklist)
+        }
+    }
+
     // --- Todos operations ---
     fun addTodo(text: String, status: String, isLater: Boolean) {
         viewModelScope.launch {
@@ -384,6 +450,19 @@ class EssentialsViewModel(application: Application) : AndroidViewModel(applicati
 
     fun deleteTodo(todo: TodoEntity) {
         viewModelScope.launch {
+            try {
+                val json = todoAdapter.toJson(todo)
+                repository.insertTrash(
+                    TrashEntity(
+                        itemType = "todo",
+                        originalId = todo.id,
+                        title = todo.text.ifBlank { "Untitled To Do" },
+                        contentJson = json
+                    )
+                )
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
             repository.deleteTodo(todo)
         }
     }
@@ -399,11 +478,266 @@ class EssentialsViewModel(application: Application) : AndroidViewModel(applicati
         }
     }
 
+    // --- Direct Deletions & Unsaved Trashing operations ---
+    fun deleteNoteDirectly(note: NoteEntity) {
+        viewModelScope.launch {
+            repository.deleteNote(note)
+        }
+    }
+
+    fun deleteWorkTaskDirectly(task: WorkTaskEntity) {
+        viewModelScope.launch {
+            repository.deleteWorkTask(task)
+        }
+    }
+
+    fun deleteChecklistDirectly(checklist: ChecklistEntity) {
+        viewModelScope.launch {
+            repository.deleteChecklist(checklist)
+        }
+    }
+
+    fun deleteTodoDirectly(todo: TodoEntity) {
+        viewModelScope.launch {
+            repository.deleteTodo(todo)
+        }
+    }
+
+    fun trashNewNote(title: String, content: String, isPinned: Boolean, tag: String, colorHex: String) {
+        viewModelScope.launch {
+            try {
+                val note = NoteEntity(title = title, content = content, isPinned = isPinned, tag = if (tag.isBlank()) null else tag.uppercase(), colorHex = colorHex)
+                val json = noteAdapter.toJson(note)
+                repository.insertTrash(
+                    TrashEntity(
+                        itemType = "note",
+                        originalId = 0,
+                        title = note.title.ifBlank { "Untitled Note" },
+                        contentJson = json
+                    )
+                )
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+    }
+
+    fun trashNewWorkTask(title: String, descriptor: String, priority: String, status: String) {
+        viewModelScope.launch {
+            try {
+                val task = WorkTaskEntity(title = title, descriptor = descriptor, priority = priority, status = status)
+                val json = workTaskAdapter.toJson(task)
+                repository.insertTrash(
+                    TrashEntity(
+                        itemType = "work_task",
+                        originalId = 0,
+                        title = task.title.ifBlank { "Untitled Task" },
+                        contentJson = json
+                    )
+                )
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+    }
+
+    fun trashNewChecklist(title: String, itemsText: List<String>, isYellow: Boolean, colorHex: String?) {
+        viewModelScope.launch {
+            try {
+                val items = itemsText.filter { it.isNotBlank() }.map { ChecklistItem(it, false) }
+                val checklist = ChecklistEntity(
+                    title = title,
+                    itemsJson = converters.fromList(items),
+                    isYellow = isYellow,
+                    colorHex = colorHex
+                )
+                val json = checklistAdapter.toJson(checklist)
+                repository.insertTrash(
+                    TrashEntity(
+                        itemType = "checklist",
+                        originalId = 0,
+                        title = checklist.title.ifBlank { "Untitled Checklist" },
+                        contentJson = json
+                    )
+                )
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+    }
+
+    fun trashNewTodo(text: String, status: String, isLater: Boolean) {
+        viewModelScope.launch {
+            try {
+                val todo = TodoEntity(text = text, status = status, isLater = isLater)
+                val json = todoAdapter.toJson(todo)
+                repository.insertTrash(
+                    TrashEntity(
+                        itemType = "todo",
+                        originalId = 0,
+                        title = todo.text.ifBlank { "Untitled To Do" },
+                        contentJson = json
+                    )
+                )
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+    }
+
+    // --- Trash / Recycle Bin operations ---
+    fun restoreTrash(trashEntity: TrashEntity) {
+        viewModelScope.launch {
+            try {
+                when (trashEntity.itemType) {
+                    "note" -> {
+                        noteAdapter.fromJson(trashEntity.contentJson)?.let {
+                            repository.insertNote(it)
+                        }
+                    }
+                    "work_task" -> {
+                        workTaskAdapter.fromJson(trashEntity.contentJson)?.let {
+                            repository.insertWorkTask(it)
+                        }
+                    }
+                    "checklist" -> {
+                        checklistAdapter.fromJson(trashEntity.contentJson)?.let {
+                            repository.insertChecklist(it)
+                        }
+                    }
+                    "todo" -> {
+                        todoAdapter.fromJson(trashEntity.contentJson)?.let {
+                            repository.insertTodo(it)
+                        }
+                    }
+                }
+                repository.deleteTrash(trashEntity)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+    }
+
+    fun deleteTrashPermanently(trashEntity: TrashEntity) {
+        viewModelScope.launch {
+            repository.deleteTrash(trashEntity)
+        }
+    }
+
+    fun deleteTrashByOriginalId(itemType: String, originalId: Int) {
+        viewModelScope.launch {
+            repository.deleteTrashByOriginalId(itemType, originalId)
+        }
+    }
+
+    fun emptyRecycleBin() {
+        viewModelScope.launch {
+            val allTrashList = repository.allTrash.first()
+            for (item in allTrashList) {
+                repository.deleteTrash(item)
+            }
+        }
+    }
+
     fun clearAllData() {
         viewModelScope.launch {
             val db = AppDatabase.getDatabase(getApplication())
             db.clearAllTables()
             checkAndPrepopulate()
+        }
+    }
+
+    // --- Backup & Restore ---
+    fun getBackupJson(): String? {
+        return try {
+            val payload = BackupPayload(
+                notes = notes.value,
+                workTasks = workTasks.value,
+                checklists = checklists.value,
+                todos = todos.value,
+                trash = trash.value
+            )
+            val adapter = moshi.adapter(BackupPayload::class.java)
+            adapter.toJson(payload)
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+    }
+
+    fun exportBackupToUri(uri: Uri, onComplete: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val success = try {
+                val json = getBackupJson()
+                if (json != null) {
+                    getApplication<Application>().contentResolver.openOutputStream(uri)?.use { outputStream ->
+                        outputStream.write(json.toByteArray(Charsets.UTF_8))
+                    }
+                    true
+                } else {
+                    false
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                false
+            }
+            onComplete(success)
+        }
+    }
+
+    fun parseBackupJson(json: String): BackupPayload? {
+        return try {
+            if (!json.contains("notes") && !json.contains("workTasks") && !json.contains("checklists") && !json.contains("todos")) {
+                return null
+            }
+            val adapter = moshi.adapter(BackupPayload::class.java)
+            adapter.fromJson(json)
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        }
+    }
+
+    fun importBackupFromUri(uri: Uri, onParsed: (BackupPayload?) -> Unit) {
+        viewModelScope.launch {
+            val payload = try {
+                val json = getApplication<Application>().contentResolver.openInputStream(uri)?.use { inputStream ->
+                    inputStream.bufferedReader().use { it.readText() }
+                }
+                if (json != null) {
+                    parseBackupJson(json)
+                } else {
+                    null
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+                null
+            }
+            onParsed(payload)
+        }
+    }
+
+    fun importBackup(payload: BackupPayload, mode: String, onComplete: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            val success = try {
+                if (mode == "REPLACE") {
+                    val db = AppDatabase.getDatabase(getApplication())
+                    db.clearAllTables()
+                }
+
+                // Insert all backup items. Using OnConflictStrategy.REPLACE ensures matching unique IDs update/overwrite as expected.
+                payload.notes.forEach { repository.insertNote(it) }
+                payload.workTasks.forEach { repository.insertWorkTask(it) }
+                payload.checklists.forEach { repository.insertChecklist(it) }
+                payload.todos.forEach { repository.insertTodo(it) }
+                payload.trash.forEach { repository.insertTrash(it) }
+
+                true
+            } catch (e: Exception) {
+                e.printStackTrace()
+                false
+            }
+            onComplete(success)
         }
     }
 }

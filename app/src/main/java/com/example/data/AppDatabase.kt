@@ -45,6 +45,22 @@ interface AppDao {
 
     @Delete
     suspend fun deleteTodo(todo: TodoEntity)
+
+    // Trash / Recycle Bin
+    @Query("SELECT * FROM trash ORDER BY deletedAt DESC")
+    fun getAllTrash(): Flow<List<TrashEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertTrash(trash: TrashEntity)
+
+    @Delete
+    suspend fun deleteTrash(trash: TrashEntity)
+
+    @Query("DELETE FROM trash WHERE deletedAt < :cutoff")
+    suspend fun deleteTrashOlderThan(cutoff: Long)
+
+    @Query("DELETE FROM trash WHERE itemType = :itemType AND originalId = :originalId")
+    suspend fun deleteTrashByOriginalId(itemType: String, originalId: Int)
 }
 
 @Database(
@@ -52,9 +68,10 @@ interface AppDao {
         NoteEntity::class,
         WorkTaskEntity::class,
         ChecklistEntity::class,
-        TodoEntity::class
+        TodoEntity::class,
+        TrashEntity::class
     ],
-    version = 1,
+    version = 3,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
@@ -86,6 +103,7 @@ class EssentialsRepository(private val appDao: AppDao) {
     val allWorkTasks: Flow<List<WorkTaskEntity>> = appDao.getAllWorkTasks()
     val allChecklists: Flow<List<ChecklistEntity>> = appDao.getAllChecklists()
     val allTodos: Flow<List<TodoEntity>> = appDao.getAllTodos()
+    val allTrash: Flow<List<TrashEntity>> = appDao.getAllTrash()
 
     suspend fun insertNote(note: NoteEntity) = appDao.insertNote(note)
     suspend fun deleteNote(note: NoteEntity) = appDao.deleteNote(note)
@@ -98,4 +116,9 @@ class EssentialsRepository(private val appDao: AppDao) {
 
     suspend fun insertTodo(todo: TodoEntity) = appDao.insertTodo(todo)
     suspend fun deleteTodo(todo: TodoEntity) = appDao.deleteTodo(todo)
+
+    suspend fun insertTrash(trash: TrashEntity) = appDao.insertTrash(trash)
+    suspend fun deleteTrash(trash: TrashEntity) = appDao.deleteTrash(trash)
+    suspend fun deleteTrashOlderThan(cutoff: Long) = appDao.deleteTrashOlderThan(cutoff)
+    suspend fun deleteTrashByOriginalId(itemType: String, originalId: Int) = appDao.deleteTrashByOriginalId(itemType, originalId)
 }
