@@ -54,9 +54,6 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.platform.LocalView
 import android.view.WindowManager
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsAnimationCompat
-import androidx.core.view.WindowInsetsCompat
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -181,63 +178,29 @@ fun getNoteTheme(colorHex: String?): NoteTheme {
 }
 
 @Composable
-fun rememberDialogInsets(decorView: android.view.View?): DialogInsets {
+fun keyboardAsState(): State<Dp> {
+    val keyboardState = remember { mutableStateOf(0.dp) }
+    val view = LocalView.current
     val density = LocalDensity.current
-    var statusBarHeight by remember { mutableStateOf(0.dp) }
-    var bottomPadding by remember { mutableStateOf(0.dp) }
-
-    DisposableEffect(decorView, density) {
-        if (decorView == null) return@DisposableEffect onDispose {}
-
-        val updateInsets = { insets: WindowInsetsCompat ->
-            val statusBar = insets.getInsets(WindowInsetsCompat.Type.statusBars())
-            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            
-            val sbHeightDp = with(density) { statusBar.top.toDp() }
-            val bpHeightDp = with(density) { maxOf(systemBars.bottom, ime.bottom).toDp() }
-            
-            if (statusBarHeight != sbHeightDp) {
-                statusBarHeight = sbHeightDp
-            }
-            if (bottomPadding != bpHeightDp) {
-                bottomPadding = bpHeightDp
+    DisposableEffect(view) {
+        val onGlobalListener = android.view.ViewTreeObserver.OnGlobalLayoutListener {
+            val rect = android.graphics.Rect()
+            view.getWindowVisibleDisplayFrame(rect)
+            val screenHeight = view.rootView.height
+            val keypadHeight = screenHeight - rect.bottom
+            keyboardState.value = if (keypadHeight > screenHeight * 0.15) {
+                with(density) { keypadHeight.toDp() }
+            } else {
+                0.dp
             }
         }
-
-        val rootInsets = ViewCompat.getRootWindowInsets(decorView)
-        if (rootInsets != null) {
-            updateInsets(rootInsets)
-        }
-
-        ViewCompat.setOnApplyWindowInsetsListener(decorView) { _, insets ->
-            updateInsets(insets)
-            insets
-        }
-
-        val callback = object : WindowInsetsAnimationCompat.Callback(DISPATCH_MODE_STOP) {
-            override fun onProgress(
-                insets: WindowInsetsCompat,
-                runningAnimations: MutableList<WindowInsetsAnimationCompat>
-            ): WindowInsetsCompat {
-                updateInsets(insets)
-                return insets
-            }
-        }
-        ViewCompat.setWindowInsetsAnimationCallback(decorView, callback)
-
+        view.viewTreeObserver.addOnGlobalLayoutListener(onGlobalListener)
         onDispose {
-            ViewCompat.setOnApplyWindowInsetsListener(decorView, null)
-            ViewCompat.setWindowInsetsAnimationCallback(decorView, null)
+            view.viewTreeObserver.removeOnGlobalLayoutListener(onGlobalListener)
         }
     }
-
-    return remember(statusBarHeight, bottomPadding) {
-        DialogInsets(statusBarHeight, bottomPadding)
-    }
+    return keyboardState
 }
-
-data class DialogInsets(val statusBarHeight: Dp, val bottomPadding: Dp)
 
 class MainActivity : ComponentActivity() {
     private val viewModel: EssentialsViewModel by viewModels()
@@ -2271,17 +2234,11 @@ fun EssentialsScreen(viewModel: EssentialsViewModel) {
             )
         ) {
             val dialogView = LocalView.current
-            val window = remember(dialogView) { (dialogView.parent as? DialogWindowProvider)?.window }
-            val decorView = remember(window) { window?.decorView }
-            val dialogInsets = rememberDialogInsets(decorView)
-
             SideEffect {
-                if (window != null) {
-                    window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                    window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-                    androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
-                }
+                val window = (dialogView.parent as? DialogWindowProvider)?.window
+                window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             }
+            val keyboardHeight by keyboardAsState()
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = currentTheme.editorBackground
@@ -2290,7 +2247,8 @@ fun EssentialsScreen(viewModel: EssentialsViewModel) {
                     modifier = Modifier
                         .fillMaxSize()
                         .dotGridBackground(dotColor = currentTheme.dotColor)
-                        .padding(top = dialogInsets.statusBarHeight, bottom = dialogInsets.bottomPadding)
+                        .systemBarsPadding()
+                        .padding(bottom = if (keyboardHeight > 0.dp) keyboardHeight + 8.dp else 40.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -2649,7 +2607,7 @@ fun EssentialsScreen(viewModel: EssentialsViewModel) {
                                 testTag = "note_content_input"
                             )
 
-                            Spacer(modifier = Modifier.height(24.dp))
+                            Spacer(modifier = Modifier.height(120.dp))
                         }
                     }
 
@@ -2779,17 +2737,11 @@ fun EssentialsScreen(viewModel: EssentialsViewModel) {
             )
         ) {
             val dialogView = LocalView.current
-            val window = remember(dialogView) { (dialogView.parent as? DialogWindowProvider)?.window }
-            val decorView = remember(window) { window?.decorView }
-            val dialogInsets = rememberDialogInsets(decorView)
-
             SideEffect {
-                if (window != null) {
-                    window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                    window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-                    androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
-                }
+                val window = (dialogView.parent as? DialogWindowProvider)?.window
+                window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             }
+            val keyboardHeight by keyboardAsState()
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = Color.Black
@@ -2798,7 +2750,8 @@ fun EssentialsScreen(viewModel: EssentialsViewModel) {
                     modifier = Modifier
                         .fillMaxSize()
                         .dotGridBackground(dotColor = Color(0xFF222222))
-                        .padding(top = dialogInsets.statusBarHeight, bottom = dialogInsets.bottomPadding)
+                        .systemBarsPadding()
+                        .padding(bottom = if (keyboardHeight > 0.dp) keyboardHeight + 8.dp else 40.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -3086,7 +3039,7 @@ fun EssentialsScreen(viewModel: EssentialsViewModel) {
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(24.dp))
+                            Spacer(modifier = Modifier.height(120.dp))
                         }
                     }
 
@@ -3221,17 +3174,11 @@ fun EssentialsScreen(viewModel: EssentialsViewModel) {
             )
         ) {
             val dialogView = LocalView.current
-            val window = remember(dialogView) { (dialogView.parent as? DialogWindowProvider)?.window }
-            val decorView = remember(window) { window?.decorView }
-            val dialogInsets = rememberDialogInsets(decorView)
-
             SideEffect {
-                if (window != null) {
-                    window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                    window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-                    androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
-                }
+                val window = (dialogView.parent as? DialogWindowProvider)?.window
+                window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             }
+            val keyboardHeight by keyboardAsState()
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = currentTheme.editorBackground
@@ -3240,7 +3187,8 @@ fun EssentialsScreen(viewModel: EssentialsViewModel) {
                     modifier = Modifier
                         .fillMaxSize()
                         .dotGridBackground(dotColor = currentTheme.dotColor)
-                        .padding(top = dialogInsets.statusBarHeight, bottom = dialogInsets.bottomPadding)
+                        .systemBarsPadding()
+                        .padding(bottom = if (keyboardHeight > 0.dp) keyboardHeight + 8.dp else 40.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -3440,7 +3388,7 @@ fun EssentialsScreen(viewModel: EssentialsViewModel) {
                                 testTag = "list_items_input"
                             )
 
-                            Spacer(modifier = Modifier.height(24.dp))
+                            Spacer(modifier = Modifier.height(120.dp))
                         }
 
                         // Dialog: Checklist Theme Selector
@@ -3654,17 +3602,11 @@ fun EssentialsScreen(viewModel: EssentialsViewModel) {
             )
         ) {
             val dialogView = LocalView.current
-            val window = remember(dialogView) { (dialogView.parent as? DialogWindowProvider)?.window }
-            val decorView = remember(window) { window?.decorView }
-            val dialogInsets = rememberDialogInsets(decorView)
-
             SideEffect {
-                if (window != null) {
-                    window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
-                    window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
-                    androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
-                }
+                val window = (dialogView.parent as? DialogWindowProvider)?.window
+                window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
             }
+            val keyboardHeight by keyboardAsState()
             Surface(
                 modifier = Modifier.fillMaxSize(),
                 color = Color.Black
@@ -3673,7 +3615,8 @@ fun EssentialsScreen(viewModel: EssentialsViewModel) {
                     modifier = Modifier
                         .fillMaxSize()
                         .dotGridBackground(dotColor = Color(0xFF222222))
-                        .padding(top = dialogInsets.statusBarHeight, bottom = dialogInsets.bottomPadding)
+                        .systemBarsPadding()
+                        .padding(bottom = if (keyboardHeight > 0.dp) keyboardHeight + 8.dp else 40.dp)
                 ) {
                     Column(
                         modifier = Modifier
@@ -3902,7 +3845,7 @@ fun EssentialsScreen(viewModel: EssentialsViewModel) {
                                 )
                             }
 
-                            Spacer(modifier = Modifier.height(24.dp))
+                            Spacer(modifier = Modifier.height(120.dp))
                         }
                     }
 

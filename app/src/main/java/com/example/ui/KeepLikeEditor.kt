@@ -68,8 +68,8 @@ fun KeepLikeEditor(
         val selection = value.selection
         if (selection.collapsed && selection.start <= layout.layoutInput.text.length) {
             val rect = layout.getCursorRect(selection.start)
-            // Extra bottom padding to prevent cursor from hugging the keyboard
-            val extraPaddingPx = with(density) { 48.dp.toPx() }
+            // Extra bottom padding to prevent cursor from hugging the keyboard/navigation bar
+            val extraPaddingPx = with(density) { 80.dp.toPx() }
             val paddedRect = androidx.compose.ui.geometry.Rect(
                 left = rect.left,
                 top = rect.top,
